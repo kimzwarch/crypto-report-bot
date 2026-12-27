@@ -1,6 +1,7 @@
-const TelegramBot = require('node-telegram-bot-api');
+const { Api, InputFile } = require('node-telegram-bot-api');
 
-const bot = new TelegramBot(process.env.TELEGRAM_BOT_TOKEN);
+// An ambiguous delivery must be checked before it can be sent again.
+const bot = new Api(process.env.TELEGRAM_BOT_TOKEN, { maxRetries: 0, timeoutMs: 60000 });
 
 // Telegram's official character limit for a photo caption
 const TELEGRAM_CAPTION_LIMIT = 1024;
@@ -31,6 +32,7 @@ async function sendToTelegram(screenshot, highlights, notionUrl) {
       day: 'numeric'
     });
     
+    const photo = new InputFile(screenshot, { filename: 'report.png', contentType: 'image/png' });
     const header = `🎯 *AIXBT Crypto Tracker - ${currentDate}*\n\n`;
     const footer = `\n\n📊 [View Complete Trading Analysis](${notionUrl})\n\n🤖 _Automated AIXBT tracking system_`;
     
@@ -38,7 +40,7 @@ async function sendToTelegram(screenshot, highlights, notionUrl) {
     if (header.length + footer.length >= TELEGRAM_CAPTION_LIMIT) {
       console.error('❌ Caption is too long due to header/footer length. Sending minimal fallback caption.');
       const minimalCaption = `🎯 *AIXBT Report - ${currentDate}*\n\n[View Full Report](${notionUrl})\n\n(The summary was too long to display)`;
-      await bot.sendPhoto(chatId, screenshot, {
+      await bot.sendPhoto({ chat_id: chatId, photo,
           caption: minimalCaption,
           parse_mode: 'Markdown'
       });
@@ -63,35 +65,23 @@ async function sendToTelegram(screenshot, highlights, notionUrl) {
     const caption = header + finalHighlights + footer;
     
     // Send screenshot with the correctly sized caption
-    await bot.sendPhoto(chatId, screenshot, {
+    await bot.sendPhoto({ chat_id: chatId, photo,
       caption: caption,
-      parse_mode: 'Markdown',
-      disable_web_page_preview: false
+      parse_mode: 'Markdown'
     });
     
     console.log('✅ Report sent to Telegram successfully');
     
-  } catch (error) {
-    console.error('❌ Error sending to Telegram:', error);
-    throw new Error(`Failed to send to Telegram: ${error.message}`);
+  } catch {
+    throw new Error('Telegram delivery unconfirmed.');
   }
 }
 
 async function sendErrorNotification(errorMessage) {
-  const chatId = process.env.TELEGRAM_CHAT_ID;
-  
-  try {
-    const message = `🚨 *Crypto Report Bot Error*\n\nFailed to generate daily report:\n\`${errorMessage}\`\n\nPlease check the logs and fix the issue.`;
-    
-    await bot.sendMessage(chatId, message, {
-      parse_mode: 'Markdown'
-    });
-    
-    console.log('✅ Error notification sent to Telegram');
-    
-  } catch (telegramError) {
-    console.error('❌ Failed to send error notification:', telegramError);
-  }
+  await bot.sendMessage({
+    chat_id: process.env.TELEGRAM_CHAT_ID,
+    text: 'Crypto report interrupted. ' + errorMessage + ' Check both destinations before retrying.'
+  });
 }
 
 module.exports = { sendToTelegram, sendErrorNotification };

@@ -38,11 +38,16 @@ Create a database with these properties:
 Use Node 24. The tests run against synthetic data and fake clients. They do not require credentials.
 
 ```sh
+npm ci --ignore-scripts
 npm test
 ```
+
+The Notion SDK still uses the existing database ID and the 2022-06-28 API contract. The Telegram transport uses the v2 API and sends explicit PNG files. The offline checks exercise both SDKs through fake transports.
 
 ### 5. Live operation
 
 `npm start` is a live job. It can spend API credit, create a Notion page and send a Telegram photo or an error notice. The schedule is intentionally inactive during review. Do not use a live run as a smoke test.
+
+A live run needs a sandboxed browser compatible with the pinned Puppeteer. Use a normal locked install in the approved runner. Verify access to the expected Notion report in staging before enabling a schedule. A login page, empty shell or missing report table stops delivery.
 
 If a run fails, check the recorded stage and both destinations before retrying. A created page does not confirm a Telegram delivery. An unconfirmed write may already exist. Reconcile it first. The job has no automatic resume or cross-run deduplication.

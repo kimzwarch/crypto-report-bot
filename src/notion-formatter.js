@@ -2,6 +2,10 @@ const { Client } = require('@notionhq/client');
 
 const notion = new Client({
   auth: process.env.NOTION_TOKEN,
+  // Keep the configured database parent until a data-source migration is approved.
+  notionVersion: '2022-06-28',
+  retry: { maxRetries: 0 },
+  logger: () => {}, // Provider payloads must stay out of scheduled job logs.
 });
 
 // Notion's character limit for a single rich text object (like in a code block)
