@@ -14,6 +14,7 @@ async function getLiveCoinData() {
     console.log('Fetching live cryptocurrency prices from CoinGecko...');
     try {
         const response = await axios.get('https://api.coingecko.com/api/v3/simple/price', {
+            timeout: 30000,
             params: {
                 ids: COIN_LIST.join(','),
                 vs_currencies: 'usd',
@@ -21,8 +22,8 @@ async function getLiveCoinData() {
         });
         console.log('Successfully fetched live price data.');
         return response.data;
-    } catch (error) {
-        console.error('❌ Critical Error: Could not fetch live coin data from CoinGecko.', error.message);
+    } catch {
+        console.error('Could not fetch live prices.');
         return null;
     }
 }
@@ -47,7 +48,7 @@ function buildPriceTable(livePrices) {
 
         const priceData = livePrices[coinId];
         let price;
-        if (priceData && typeof priceData.usd === 'number') {
+        if (Number.isFinite(priceData?.usd) && priceData.usd > 0) {
             const usdValue = priceData.usd;
             const options = {
                 style: 'currency',
@@ -76,8 +77,8 @@ async function generateCryptoReport() {
 
     // --- STEP 1: FETCH REAL-TIME DATA ---
     const livePrices = await getLiveCoinData();
-    if (!livePrices) {
-        return generateFallbackReport(currentDate, { message: 'Failed to fetch live price data from CoinGecko API.' });
+    if (!COIN_LIST.some(id => Number.isFinite(livePrices?.[id]?.usd) && livePrices[id].usd > 0)) {
+        throw new Error('Live prices unavailable. No market report was generated.');
     }
 
     // --- STEP 2: BUILD THE PROMPT WITH LIVE DATA ---
@@ -149,7 +150,6 @@ async function generateCryptoReport() {
 
     const possibleModels = ['grok-3-mini', 'grok-4-0709'];
     let response = null;
-    let lastError = null;
 
     for (const model of possibleModels) {
       try {
@@ -180,25 +180,19 @@ async function generateCryptoReport() {
             return formatNotionReport(report);
           } else {
             console.error('Report quality check failed: Incorrect format.');
-            console.error('Received report:', report);
             throw new Error(`Report quality check failed: Incorrect format.`);
           }
         } else {
-          throw new Error(`API Error ${response.status}: ${JSON.stringify(response.data)}`);
+          throw new Error('Model returned no usable content.');
         }
-      } catch (error) {
-        const errorMsg = error.response?.data?.error?.message || error.message;
-        console.log(`❌ Model ${model} failed: ${errorMsg}`);
-        lastError = { model, message: errorMsg };
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        continue;
+      } catch {
+        console.error(`Model ${model} did not return a usable report.`);
+        if (model !== possibleModels.at(-1)) await new Promise(resolve => setTimeout(resolve, 1000));
       }
     }
-    console.error('❌ All Grok models failed. Generating fallback report.');
-    return generateFallbackReport(currentDate, lastError);
-  } catch (error) {
-    console.error('💥 Critical error in report generation:', error.message);
-    return generateFallbackReport(currentDate, { message: error.message });
+    throw new Error('All configured models failed to return a usable report.');
+  } catch {
+    throw new Error('Report generation failed. No market report was generated.');
   }
 }
 
@@ -208,20 +202,6 @@ function formatNotionReport(report) {
         report = report.substring(reportStartIndex);
     }
     return report;
-}
-
-function generateFallbackReport(currentDate, errorInfo = null) {
-  const timestamp = new Date().toLocaleString();
-  const errorSection = errorInfo ? `\n**Error Message**: ${errorInfo.message || 'Unknown error'}` : '';
-  return `# 🚨 AIXBT Crypto Tracker - API Alert
-**📅 Date:** ${currentDate}
-**🕐 Time:** ${timestamp}
-## 📉 System Status: OFFLINE
-The daily crypto report could not be generated.
-**Action Required:** A developer needs to investigate the issue.
-${errorSection}
----
-*🤖 This is an automated alert from the AIXBT Backup System.*`;
 }
 
 module.exports = { generateCryptoReport };

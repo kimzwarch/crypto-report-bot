@@ -5,7 +5,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "node src/main.js",
-    "test": "node src/main.js",
+    "test": "node --test test/offline.test.cjs",
     "dev": "nodemon src/main.js"
   },
   "keywords": [

@@ -4,6 +4,7 @@ const { takeScreenshot } = require('./screenshot');
 const { sendToTelegram } = require('./telegram-bot');
 
 async function runDailyReport() {
+  let stage = 'generation';
   try {
     console.log('🚀 Starting daily crypto report generation...');
     
@@ -13,10 +14,12 @@ async function runDailyReport() {
     
     // 2. Create Notion page with the report
     console.log('📄 Creating Notion page...');
+    stage = 'page';
     const notionPage = await createNotionPage(report);
     
     // 3. Take screenshot of the Notion page
     console.log('📸 Taking screenshot...');
+    stage = 'image';
     const screenshot = await takeScreenshot(notionPage.url);
     
     // 4. Extract key highlights from the report
@@ -25,32 +28,29 @@ async function runDailyReport() {
     
     // 5. Send to Telegram group
     console.log('📤 Sending to Telegram...');
+    stage = 'delivery';
     await sendToTelegram(screenshot, highlights, notionPage.url);
     
     console.log('✅ Daily crypto report completed successfully!');
     
-  } catch (error) {
-    console.error('❌ Error in daily report process:', error);
-    
-    // Send error notification to Telegram
+  } catch {
+    // A timeout may follow a successful write. Never replay it on this path.
+    const page = stage === 'generation' ? 'not attempted' : stage === 'page' ? 'unconfirmed' : 'created';
+    const delivery = stage === 'delivery' ? 'unconfirmed' : 'not attempted';
+    const notice = `Failed at ${stage}. Page ${page}. Delivery ${delivery}.`;
+    console.error(notice);
     try {
       const { sendErrorNotification } = require('./telegram-bot');
-      await sendErrorNotification(error.message);
-    } catch (telegramError) {
-      console.error('Failed to send error notification:', telegramError);
+      await sendErrorNotification(notice);
+    } catch {
+      console.error('Failed to send error notification.');
     }
-    
     process.exit(1);
   }
 }
 
 function extractHighlights(report) {
   try {
-    // If the report generation failed, the report will contain the "API Alert" header.
-    if (report.includes('# 🚨 AIXBT Crypto Tracker - API Alert')) {
-      return 'The daily crypto report could not be generated due to an API error.';
-    }
-
     const lines = report.split('\n').filter(line => line.trim());
     
     // Look for key trading suggestions and price predictions

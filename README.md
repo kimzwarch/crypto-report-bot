@@ -7,7 +7,6 @@ Automated daily cryptocurrency market analysis system that generates professiona
 - 🤖 **AI-Powered Analysis**: Uses Grok AI for comprehensive market analysis
 - 📄 **Professional Formatting**: Creates beautiful Notion pages automatically  
 - 📸 **Visual Sharing**: Takes screenshots and sends to Telegram
-- ⏰ **Fully Automated**: Runs daily via GitHub Actions
 - 💰 **Cost Effective**: ~$5-20/month total cost
 
 ## Setup
@@ -34,11 +33,16 @@ Create a database with these properties:
 - **Date** (Date) 
 - **Status** (Select: Draft, Published)
 
-### 4. Running
+### 4. Test offline
 
-The bot runs automatically daily at 8 AM UTC via GitHub Actions.
+Use Node 24. The tests run against synthetic data and fake clients. They do not require credentials.
 
-To test manually:
-```bash
-npm install
-npm start
+```sh
+npm test
+```
+
+### 5. Live operation
+
+`npm start` is a live job. It can spend API credit, create a Notion page and send a Telegram photo or an error notice. The schedule is intentionally inactive during review. Do not use a live run as a smoke test.
+
+If a run fails, check the recorded stage and both destinations before retrying. A created page does not confirm a Telegram delivery. An unconfirmed write may already exist. Reconcile it first. The job has no automatic resume or cross-run deduplication.
