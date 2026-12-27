@@ -1,11 +1,13 @@
 const axios = require('axios');
 
-// List of all cryptocurrencies the report will cover
-const COIN_LIST = [
-    'bitcoin', 'ethereum', 'solana', 'near', 'internet-computer',
-    'curve-dao-token', 'hive', 'avalanche-2', 'chainlink', 'dogecoin',
-    'floki', 'cardano', 'binancecoin', 'xrp', 'the-open-network', 'polkadot', 'uniswap'
-];
+// CoinGecko uses asset IDs for requests. Display symbols can differ.
+const ASSETS = {
+  bitcoin: 'BTC', ethereum: 'ETH', solana: 'SOL', near: 'NEAR', 'internet-computer': 'ICP',
+  'curve-dao-token': 'CRV', hive: 'HIVE', 'avalanche-2': 'AVAX', chainlink: 'LINK',
+  dogecoin: 'DOGE', floki: 'FLOKI', cardano: 'ADA', binancecoin: 'BNB',
+  ripple: 'XRP', 'the-open-network': 'GRAM', polkadot: 'DOT', uniswap: 'UNI'
+};
+const COIN_LIST = Object.keys(ASSETS);
 
 /**
  * Fetches live price data from the CoinGecko API.
@@ -14,6 +16,7 @@ async function getLiveCoinData() {
     console.log('Fetching live cryptocurrency prices from CoinGecko...');
     try {
         const response = await axios.get('https://api.coingecko.com/api/v3/simple/price', {
+            timeout: 30000,
             params: {
                 ids: COIN_LIST.join(','),
                 vs_currencies: 'usd',
@@ -21,50 +24,49 @@ async function getLiveCoinData() {
         });
         console.log('Successfully fetched live price data.');
         return response.data;
-    } catch (error) {
-        console.error('❌ Critical Error: Could not fetch live coin data from CoinGecko.', error.message);
+    } catch {
+        console.error('Could not fetch live prices.');
         return null;
     }
 }
 
-/**
- * Dynamically builds the Markdown table with live price data.
- * @param {object} livePrices - The price data fetched from CoinGecko.
- * @returns {string} A markdown string of the table rows.
- */
-function buildPriceTable(livePrices) {
-    const symbols = {
-        'bitcoin': 'BTC', 'ethereum': 'ETH', 'solana': 'SOL', 'near': 'NEAR',
-        'internet-computer': 'ICP', 'curve-dao-token': 'CRV', 'hive': 'HIVE',
-        'avalanche-2': 'AVAX', 'chainlink': 'LINK', 'dogecoin': 'DOGE', 'floki': 'FLOKI',
-        'cardano': 'ADA', 'binancecoin': 'BNB', 'xrp': 'XRP', 'the-open-network': 'TON',
-        'polkadot': 'DOT', 'uniswap': 'UNI'
-    };
-
-    let tableRows = '';
-    for (const coinId of COIN_LIST) {
-        const symbol = symbols[coinId];
-
-        const priceData = livePrices[coinId];
-        let price;
-        if (priceData && typeof priceData.usd === 'number') {
-            const usdValue = priceData.usd;
-            const options = {
-                style: 'currency',
-                currency: 'USD',
-                minimumFractionDigits: 2,
-                maximumFractionDigits: usdValue < 0.01 ? 8 : 2,
-            };
-            price = new Intl.NumberFormat('en-US', options).format(usdValue);
-        } else {
-            price = 'N/A';
-        }
-
-        tableRows += `| ${symbol} | ${price} | [AI to predict] | [AI to recommend] | [AI to justify] | [AI to predict] | [AI to recommend] | [AI to justify] |\n`;
+function priceRows(prices) {
+  return COIN_LIST.map(id => {
+    const usd = prices?.[id]?.usd;
+    if (!Number.isFinite(usd) || usd <= 0) {
+      throw new Error('Incomplete price feed. No market report was generated.');
     }
-    return tableRows;
+    const formatted = new Intl.NumberFormat('en-US', {
+      style: 'currency', currency: 'USD', minimumFractionDigits: 2,
+      maximumFractionDigits: usd < 0.01 ? 8 : 2
+    }).format(usd);
+    return [ASSETS[id], formatted];
+  });
 }
 
+function tableRows(report, header, width) {
+  const lines = report.split(/\r?\n/).map(line => line.trim());
+  const start = lines.findIndex(line => line.startsWith(header));
+  if (start < 0) return [];
+  const rows = [];
+  for (const line of lines.slice(start + 1)) {
+    if (!line.startsWith('|')) break;
+    const cells = line.split('|').slice(1, -1).map(cell => cell.trim());
+    if (cells.every(cell => /^:?-{3,}:?$/.test(cell))) continue;
+    if (cells.length !== width || cells.some(cell => !cell || /^\[(AI to |Fetch |Explain |List )/i.test(cell))) {
+      return [];
+    }
+    rows.push(cells);
+  }
+  return rows;
+}
+
+function validReport(report, prices) {
+  if (!tableRows(report, '| Metric | Figure |', 5).length) return false;
+  const rows = tableRows(report, '| Coin | Current Price |', 8);
+  return rows.length === prices.length && prices.every(([symbol, price]) =>
+    rows.some(([coin, value]) => coin === symbol && value === price));
+}
 
 async function generateCryptoReport() {
     const currentDate = new Date().toLocaleDateString('en-US', {
@@ -75,13 +77,12 @@ async function generateCryptoReport() {
     });
 
     // --- STEP 1: FETCH REAL-TIME DATA ---
-    const livePrices = await getLiveCoinData();
-    if (!livePrices) {
-        return generateFallbackReport(currentDate, { message: 'Failed to fetch live price data from CoinGecko API.' });
-    }
+    const prices = priceRows(await getLiveCoinData());
 
     // --- STEP 2: BUILD THE PROMPT WITH LIVE DATA ---
-    const mainPriceTable = buildPriceTable(livePrices);
+    const mainPriceTable = prices.map(([symbol, price]) =>
+      `| ${symbol} | ${price} | [AI to predict] | [AI to recommend] | [AI to justify] | [AI to predict] | [AI to recommend] | [AI to justify] |`
+    ).join('\n');
 
     const prompt = `
   You are AIXBT, a crypto analyst. Generate a daily crypto market report.
@@ -149,7 +150,6 @@ async function generateCryptoReport() {
 
     const possibleModels = ['grok-3-mini', 'grok-4-0709'];
     let response = null;
-    let lastError = null;
 
     for (const model of possibleModels) {
       try {
@@ -174,31 +174,25 @@ async function generateCryptoReport() {
         );
 
         if (response.status === 200 && response.data?.choices?.[0]?.message?.content) {
-          const report = response.data.choices[0].message.content;
-          if (report.includes('| Metric | Figure |') && report.includes('| Coin | Current Price |')) {
+          const report = formatNotionReport(response.data.choices[0].message.content);
+          if (validReport(report, prices)) {
             console.log(`✅ Successfully generated report using model: ${model}`);
-            return formatNotionReport(report);
+            return report;
           } else {
             console.error('Report quality check failed: Incorrect format.');
-            console.error('Received report:', report);
             throw new Error(`Report quality check failed: Incorrect format.`);
           }
         } else {
-          throw new Error(`API Error ${response.status}: ${JSON.stringify(response.data)}`);
+          throw new Error('Model returned no usable content.');
         }
-      } catch (error) {
-        const errorMsg = error.response?.data?.error?.message || error.message;
-        console.log(`❌ Model ${model} failed: ${errorMsg}`);
-        lastError = { model, message: errorMsg };
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        continue;
+      } catch {
+        console.error(`Model ${model} did not return a usable report.`);
+        if (model !== possibleModels.at(-1)) await new Promise(resolve => setTimeout(resolve, 1000));
       }
     }
-    console.error('❌ All Grok models failed. Generating fallback report.');
-    return generateFallbackReport(currentDate, lastError);
-  } catch (error) {
-    console.error('💥 Critical error in report generation:', error.message);
-    return generateFallbackReport(currentDate, { message: error.message });
+    throw new Error('All configured models failed to return a usable report.');
+  } catch {
+    throw new Error('Report generation failed. No market report was generated.');
   }
 }
 
@@ -208,20 +202,6 @@ function formatNotionReport(report) {
         report = report.substring(reportStartIndex);
     }
     return report;
-}
-
-function generateFallbackReport(currentDate, errorInfo = null) {
-  const timestamp = new Date().toLocaleString();
-  const errorSection = errorInfo ? `\n**Error Message**: ${errorInfo.message || 'Unknown error'}` : '';
-  return `# 🚨 AIXBT Crypto Tracker - API Alert
-**📅 Date:** ${currentDate}
-**🕐 Time:** ${timestamp}
-## 📉 System Status: OFFLINE
-The daily crypto report could not be generated.
-**Action Required:** A developer needs to investigate the issue.
-${errorSection}
----
-*🤖 This is an automated alert from the AIXBT Backup System.*`;
 }
 
 module.exports = { generateCryptoReport };

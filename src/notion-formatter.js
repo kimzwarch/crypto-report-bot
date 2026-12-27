@@ -2,6 +2,10 @@ const { Client } = require('@notionhq/client');
 
 const notion = new Client({
   auth: process.env.NOTION_TOKEN,
+  // Keep the configured database parent until a data-source migration is approved.
+  notionVersion: '2022-06-28',
+  retry: { maxRetries: 0 },
+  logger: () => {}, // Provider payloads must stay out of scheduled job logs.
 });
 
 // Notion's character limit for a single rich text object (like in a code block)
@@ -51,22 +55,24 @@ async function createNotionPage(reportContent) {
     }
 
     // --- 3. Split Content into Chunks to Respect API Limits ---
+    if (!finalReportContent.trim()) throw new Error('Report has no content.');
     const contentChunks = [];
     let currentChunk = '';
-    const lines = finalReportContent.split('\n');
-
-    for (const line of lines) {
-      // Check if adding the next line would exceed the limit
-      if (currentChunk.length + line.length + 1 > NOTION_BLOCK_CHAR_LIMIT) {
+    // Preserve line breaks. Split overlong lines at code point boundaries.
+    for (const line of finalReportContent.split(/(?<=\n)/)) {
+      if (currentChunk && currentChunk.length + line.length > NOTION_BLOCK_CHAR_LIMIT) {
         contentChunks.push(currentChunk);
         currentChunk = '';
       }
-      currentChunk += line + '\n';
+      for (const point of line) {
+        if (currentChunk.length + point.length > NOTION_BLOCK_CHAR_LIMIT) {
+          contentChunks.push(currentChunk);
+          currentChunk = '';
+        }
+        currentChunk += point;
+      }
     }
-    // Add the last remaining chunk
-    if (currentChunk) {
-      contentChunks.push(currentChunk);
-    }
+    if (currentChunk) contentChunks.push(currentChunk);
     console.log(`Report content split into ${contentChunks.length} chunks.`);
 
     // --- 4. Construct Notion Blocks ---
@@ -110,7 +116,7 @@ async function createNotionPage(reportContent) {
     const allBlocks = [...initialBlocks, ...contentBlocks, ...footerBlocks];
 
     // --- 5. Create the Notion Page ---
-    // Notion has a limit of 100 blocks per request, this should be safe.
+    if (allBlocks.length > 100) throw new Error('Report exceeds the single-request limit.');
     console.log(`🏗️ Creating page with ${allBlocks.length} total blocks...`);
     const response = await notion.pages.create({
       parent: { database_id: process.env.NOTION_DATABASE_ID },
@@ -118,19 +124,15 @@ async function createNotionPage(reportContent) {
       children: allBlocks,
     });
 
-    console.log(`✅ Created Notion page with ID: ${response.id}`);
+    console.log('Created the report page.');
     
     return {
       id: response.id,
       url: response.url,
     };
     
-  } catch (error) {
-    console.error('❌ Error creating Notion page:', error);
-    if (error.body) {
-      console.error('Notion API Error Details:', JSON.stringify(error.body, null, 2));
-    }
-    throw new Error(`Failed to create Notion page: ${error.message}`);
+  } catch {
+    throw new Error('Report page creation failed.');
   }
 }
 

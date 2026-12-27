@@ -4,25 +4,34 @@ on:
   schedule:
     # Run every day at 8:00 AM UTC (adjust timezone as needed)
     - cron: '0 8 * * *'
-  workflow_dispatch: # Allow manual trigger for testing
+  workflow_dispatch: # Live publication, never a smoke test
+
+permissions:
+  contents: read
 
 jobs:
   generate-report:
-    runs-on: ubuntu-latest
-    
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
-      
-    - name: Setup Node.js
-      uses: actions/setup-node@v4
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        node-version: '18'
-        # Removed cache: 'npm' since no lock file exists
-        
+        persist-credentials: false
+
+    - name: Setup Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '24'
+        package-manager-cache: false
+
     - name: Install dependencies
-      run: npm install
-      
+      run: npm ci
+
+    - name: Run offline checks before using service credentials
+      run: npm test
+
     - name: Run daily report
       env:
         GROK_API_KEY: ${{ secrets.GROK_API_KEY }}

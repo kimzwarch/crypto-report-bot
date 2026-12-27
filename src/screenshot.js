@@ -6,23 +6,8 @@ async function takeScreenshot(notionUrl) {
   try {
     console.log('🚀 Launching browser for screenshot...');
     
-    browser = await puppeteer.launch({
-      headless: 'new',
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-accelerated-2d-canvas',
-        '--no-first-run',
-        '--no-zygote',
-        '--disable-gpu',
-        '--disable-extensions',
-        '--disable-background-timer-throttling',
-        '--disable-backgrounding-occluded-windows',
-        '--disable-renderer-backgrounding'
-      ]
-    });
-    
+    browser = await puppeteer.launch({ headless: true });
+
     const page = await browser.newPage();
     
     // Set viewport for consistent screenshots
@@ -32,29 +17,17 @@ async function takeScreenshot(notionUrl) {
       deviceScaleFactor: 1
     });
     
-    console.log(`📄 Navigating to Notion page: ${notionUrl}`);
-    
-    // Navigate to Notion page with longer timeout
-    await page.goto(notionUrl, { 
-      waitUntil: 'networkidle2',
-      timeout: 60000 
-    });
-    
-    // Wait for Notion content to fully load
-    console.log('⏳ Waiting for Notion content to load...');
-    
-    // Wait for typical Notion content selectors
-    try {
-      await page.waitForSelector('.notion-page-content, [data-block-id], .notion-page-block', {
-        timeout: 30000
+    await page.goto(notionUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+
+    // A login screen or empty shell is not a report. Wait for visible report data.
+    await page.waitForFunction(() => {
+      const blocks = document.querySelectorAll('.notion-page-content, [data-block-id], .notion-page-block');
+      return Array.from(blocks).some(block => {
+        const { width, height } = block.getBoundingClientRect();
+        return width > 0 && height > 0 && block.innerText?.includes('| Metric | Figure |');
       });
-    } catch (selectorError) {
-      console.log('⚠️ Notion content selector not found, using timeout fallback');
-    }
-    
-    // Additional wait for content to stabilize
-    await page.waitForTimeout(8000);
-    
+    }, { timeout: 30000 });
+
     // Try to remove any popups, overlays, or cookie banners
     try {
       await page.evaluate(() => {
@@ -104,19 +77,10 @@ async function takeScreenshot(notionUrl) {
     
     console.log(`✅ Screenshot taken successfully (${screenshot.length} bytes)`);
     
-    return screenshot;
+    return Buffer.from(screenshot);
     
-  } catch (error) {
-    console.error('❌ Error taking screenshot:', error.message);
-    
-    // Provide more helpful error context
-    if (error.message.includes('timeout')) {
-      console.error('💡 Suggestion: The Notion page may be taking too long to load. Check if the URL is accessible.');
-    } else if (error.message.includes('quality')) {
-      console.error('💡 Note: PNG format does not support quality parameter - this has been fixed.');
-    }
-    
-    throw new Error(`Failed to take screenshot: ${error.message}`);
+  } catch {
+    throw new Error('Report content could not be captured.');
   } finally {
     if (browser) {
       try {
