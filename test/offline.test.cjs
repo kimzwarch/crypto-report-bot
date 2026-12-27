@@ -8,18 +8,45 @@ const path = require('node:path');
 
 function fixture(fault) {
   const calls = {pages: [], notices: [], deliveries: 0, models: 0, exit: null, logs: []};
-  const report = '# 📊 AIXBT Tracker Report\n| Metric | Figure |\n| Coin | Current Price |';
+  const assets = {
+    bitcoin: 'BTC', ethereum: 'ETH', solana: 'SOL', near: 'NEAR', 'internet-computer': 'ICP',
+    'curve-dao-token': 'CRV', hive: 'HIVE', 'avalanche-2': 'AVAX', chainlink: 'LINK',
+    dogecoin: 'DOGE', floki: 'FLOKI', cardano: 'ADA', binancecoin: 'BNB',
+    ripple: 'XRP', 'the-open-network': 'GRAM', polkadot: 'DOT', uniswap: 'UNI'
+  };
+  const rows = Object.values(assets).map((symbol, i) =>
+    '| ' + symbol + ' | $' + (i + 1) + '.00 | $3 | Hold | Test | $4 | Hold | Test |');
+  const title = '# 📊 AIXBT Tracker Report';
+  const metrics = '| Metric | Figure | Changes | Justification | Implication |';
+  const coins = '| Coin | Current Price | 30D Predicted | ST Action | ST Justification | 6M Predicted | LT Action | LT Justification |';
+  const report = [title, metrics, '|---|---|---|---|---|',
+    '| Sample metric | 55% | 1% | Test | Hold |', '', coins, '|---|---|---|---|---|---|---|---|', ...rows].join('\n');
+  const invalid = {
+    format: 'private provider detail',
+    headings: [title, metrics, coins].join('\n'),
+    preamble: report.slice(title.length) + '\n' + title + '\nUnrelated text',
+    missing: report.replace(rows[0], ''),
+    duplicate: report.replace(rows[1], rows[0]),
+    repriced: report.replace('$1.00', '$8.00'),
+    placeholder: report.replace('$3', '[AI to predict]'),
+    noMetric: report.replace('| Sample metric | 55% | 1% | Test | Hold |', '')
+  };
   const fakes = {
     axios: {
-      get: async () => {
+      get: async (url, {params}) => {
         if (fault === 'prices') throw Error('private provider detail');
-        const data = fault === 'empty' ? {} : {bitcoin: {usd: 1}};
+        const ids = params.ids.split(',');
+        calls.ids = ids;
+        const data = Object.fromEntries(Object.keys(assets).map((id, i) => [id, {usd: i + 1}]));
+        if (fault === 'empty') return {data: {}};
+        if (fault === 'partial') delete data.ethereum;
+        if (fault === 'invalid') data.ripple.usd = 0;
         return {data};
       },
       post: async () => {
         calls.models++;
         if (fault === 'model') throw Error('private provider detail');
-        const content = fault === 'format' ? 'private provider detail' : report;
+        const content = invalid[fault] || report;
         return {status: 200, data: {choices: [{message: {content}}]}};
       }
     },
@@ -62,11 +89,17 @@ test('one healthy run creates one page and delivers once', async () => {
   const {run, calls} = fixture();
   await run();
   assert.deepEqual([calls.pages.length, calls.deliveries, calls.notices.length, calls.exit], [1, 1, 0, null]);
+  assert.ok(calls.ids.includes('ripple') && !calls.ids.includes('xrp'));
+  assert.equal(calls.ids.length, 17);
   assert.equal(calls.pages[0].properties.Status.select.name, 'Published');
   assert.match(calls.logs.join('\n'), /completed successfully/);
 });
 
-for (const [fault, attempts] of [['prices', 0], ['empty', 0], ['model', 2], ['format', 2]]) {
+for (const [fault, attempts] of [
+  ['prices', 0], ['empty', 0], ['partial', 0], ['invalid', 0],
+  ['model', 2], ['format', 2], ['headings', 2], ['missing', 2], ['duplicate', 2],
+  ['repriced', 2], ['placeholder', 2], ['noMetric', 2], ['preamble', 2]
+]) {
   test(fault + ' failure cannot publish or report success', async () => {
     const {run, calls} = fixture(fault);
     await run();

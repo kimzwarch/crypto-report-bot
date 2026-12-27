@@ -42,6 +42,8 @@ npm ci --ignore-scripts
 npm test
 ```
 
+The job requires a positive USD quote for each configured asset, a populated metrics table and one complete analysis row per asset with the supplied price. A missing quote or incomplete report stops publication. These checks validate report structure and quoted prices. They cannot verify the model’s other claims.
+
 The Notion SDK still uses the existing database ID and the 2022-06-28 API contract. The Telegram transport uses the v2 API and sends explicit PNG files. The offline checks exercise both SDKs through fake transports.
 
 ### 5. Live operation

@@ -1,11 +1,13 @@
 const axios = require('axios');
 
-// List of all cryptocurrencies the report will cover
-const COIN_LIST = [
-    'bitcoin', 'ethereum', 'solana', 'near', 'internet-computer',
-    'curve-dao-token', 'hive', 'avalanche-2', 'chainlink', 'dogecoin',
-    'floki', 'cardano', 'binancecoin', 'xrp', 'the-open-network', 'polkadot', 'uniswap'
-];
+// CoinGecko uses asset IDs for requests. Display symbols can differ.
+const ASSETS = {
+  bitcoin: 'BTC', ethereum: 'ETH', solana: 'SOL', near: 'NEAR', 'internet-computer': 'ICP',
+  'curve-dao-token': 'CRV', hive: 'HIVE', 'avalanche-2': 'AVAX', chainlink: 'LINK',
+  dogecoin: 'DOGE', floki: 'FLOKI', cardano: 'ADA', binancecoin: 'BNB',
+  ripple: 'XRP', 'the-open-network': 'GRAM', polkadot: 'DOT', uniswap: 'UNI'
+};
+const COIN_LIST = Object.keys(ASSETS);
 
 /**
  * Fetches live price data from the CoinGecko API.
@@ -28,44 +30,43 @@ async function getLiveCoinData() {
     }
 }
 
-/**
- * Dynamically builds the Markdown table with live price data.
- * @param {object} livePrices - The price data fetched from CoinGecko.
- * @returns {string} A markdown string of the table rows.
- */
-function buildPriceTable(livePrices) {
-    const symbols = {
-        'bitcoin': 'BTC', 'ethereum': 'ETH', 'solana': 'SOL', 'near': 'NEAR',
-        'internet-computer': 'ICP', 'curve-dao-token': 'CRV', 'hive': 'HIVE',
-        'avalanche-2': 'AVAX', 'chainlink': 'LINK', 'dogecoin': 'DOGE', 'floki': 'FLOKI',
-        'cardano': 'ADA', 'binancecoin': 'BNB', 'xrp': 'XRP', 'the-open-network': 'TON',
-        'polkadot': 'DOT', 'uniswap': 'UNI'
-    };
-
-    let tableRows = '';
-    for (const coinId of COIN_LIST) {
-        const symbol = symbols[coinId];
-
-        const priceData = livePrices[coinId];
-        let price;
-        if (Number.isFinite(priceData?.usd) && priceData.usd > 0) {
-            const usdValue = priceData.usd;
-            const options = {
-                style: 'currency',
-                currency: 'USD',
-                minimumFractionDigits: 2,
-                maximumFractionDigits: usdValue < 0.01 ? 8 : 2,
-            };
-            price = new Intl.NumberFormat('en-US', options).format(usdValue);
-        } else {
-            price = 'N/A';
-        }
-
-        tableRows += `| ${symbol} | ${price} | [AI to predict] | [AI to recommend] | [AI to justify] | [AI to predict] | [AI to recommend] | [AI to justify] |\n`;
+function priceRows(prices) {
+  return COIN_LIST.map(id => {
+    const usd = prices?.[id]?.usd;
+    if (!Number.isFinite(usd) || usd <= 0) {
+      throw new Error('Incomplete price feed. No market report was generated.');
     }
-    return tableRows;
+    const formatted = new Intl.NumberFormat('en-US', {
+      style: 'currency', currency: 'USD', minimumFractionDigits: 2,
+      maximumFractionDigits: usd < 0.01 ? 8 : 2
+    }).format(usd);
+    return [ASSETS[id], formatted];
+  });
 }
 
+function tableRows(report, header, width) {
+  const lines = report.split(/\r?\n/).map(line => line.trim());
+  const start = lines.findIndex(line => line.startsWith(header));
+  if (start < 0) return [];
+  const rows = [];
+  for (const line of lines.slice(start + 1)) {
+    if (!line.startsWith('|')) break;
+    const cells = line.split('|').slice(1, -1).map(cell => cell.trim());
+    if (cells.every(cell => /^:?-{3,}:?$/.test(cell))) continue;
+    if (cells.length !== width || cells.some(cell => !cell || /^\[(AI to |Fetch |Explain |List )/i.test(cell))) {
+      return [];
+    }
+    rows.push(cells);
+  }
+  return rows;
+}
+
+function validReport(report, prices) {
+  if (!tableRows(report, '| Metric | Figure |', 5).length) return false;
+  const rows = tableRows(report, '| Coin | Current Price |', 8);
+  return rows.length === prices.length && prices.every(([symbol, price]) =>
+    rows.some(([coin, value]) => coin === symbol && value === price));
+}
 
 async function generateCryptoReport() {
     const currentDate = new Date().toLocaleDateString('en-US', {
@@ -76,13 +77,12 @@ async function generateCryptoReport() {
     });
 
     // --- STEP 1: FETCH REAL-TIME DATA ---
-    const livePrices = await getLiveCoinData();
-    if (!COIN_LIST.some(id => Number.isFinite(livePrices?.[id]?.usd) && livePrices[id].usd > 0)) {
-        throw new Error('Live prices unavailable. No market report was generated.');
-    }
+    const prices = priceRows(await getLiveCoinData());
 
     // --- STEP 2: BUILD THE PROMPT WITH LIVE DATA ---
-    const mainPriceTable = buildPriceTable(livePrices);
+    const mainPriceTable = prices.map(([symbol, price]) =>
+      `| ${symbol} | ${price} | [AI to predict] | [AI to recommend] | [AI to justify] | [AI to predict] | [AI to recommend] | [AI to justify] |`
+    ).join('\n');
 
     const prompt = `
   You are AIXBT, a crypto analyst. Generate a daily crypto market report.
@@ -174,10 +174,10 @@ async function generateCryptoReport() {
         );
 
         if (response.status === 200 && response.data?.choices?.[0]?.message?.content) {
-          const report = response.data.choices[0].message.content;
-          if (report.includes('| Metric | Figure |') && report.includes('| Coin | Current Price |')) {
+          const report = formatNotionReport(response.data.choices[0].message.content);
+          if (validReport(report, prices)) {
             console.log(`✅ Successfully generated report using model: ${model}`);
-            return formatNotionReport(report);
+            return report;
           } else {
             console.error('Report quality check failed: Incorrect format.');
             throw new Error(`Report quality check failed: Incorrect format.`);
